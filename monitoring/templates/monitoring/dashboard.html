@@ -1,0 +1,200 @@
+{% extends "monitoring/base.html" %}
+{% block titre %}Temps réel{% endblock %}
+{% block nav_live %}actif{% endblock %}
+
+{% block style %}
+<style>
+  .compteur { font-variant-numeric: tabular-nums; }
+  .barre { height: 6px; background: var(--bord); border-radius: 99px; margin-top: 12px; overflow: hidden; }
+  .barre div { height: 100%; background: var(--bleu); width: 0; transition: width 1s linear; }
+</style>
+{% endblock %}
+
+{% block contenu %}
+  <h1>Monitoring en temps réel</h1>
+  <p class="sous-titre">Actualisation automatique toutes les 5 secondes · plage normale <b id="plage">--</b></p>
+
+  <div class="grille">
+    <div class="carte" id="c-temp">
+      <div class="label">Température</div>
+      <div class="valeur" style="color:var(--orange)" id="temp">--</div>
+      <div class="badge attente" id="statut">En attente</div>
+    </div>
+    <div class="carte" id="c-hum">
+      <div class="label">Humidité</div>
+      <div class="valeur" style="color:var(--bleu)" id="hum">--</div>
+      <div class="petit" id="capteur">Capteur : --</div>
+    </div>
+    <div class="carte">
+      <div class="label">Prochaine mesure dans</div>
+      <div class="valeur compteur" id="compteur">--:--</div>
+      <div class="barre"><div id="barre"></div></div>
+      <div class="petit" id="intervalle">Intervalle : --</div>
+    </div>
+    <div class="carte">
+      <div class="label">Dernière mesure</div>
+      <div class="valeur" style="font-size:26px" id="heure">--</div>
+      <div class="petit" id="date">--</div>
+    </div>
+  </div>
+
+  <div class="grille">
+    <div class="carte"><div class="label">Mesures aujourd'hui</div><div class="valeur" style="font-size:26px" id="s-n">--</div></div>
+    <div class="carte"><div class="label">Min / Max aujourd'hui</div><div class="valeur" style="font-size:26px" id="s-minmax">--</div></div>
+    <div class="carte"><div class="label">Moyenne aujourd'hui</div><div class="valeur" style="font-size:26px" id="s-moy">--</div></div>
+    <div class="carte"><div class="label">Hors plage aujourd'hui</div><div class="valeur" style="font-size:26px" id="s-hors">--</div></div>
+  </div>
+
+  <div class="panneau">
+    <h2>📈 Évolution (30 dernières mesures)</h2>
+    <div class="zone-graphe"><canvas id="graphe"></canvas></div>
+  </div>
+
+  <div class="panneau">
+    <h2>📋 Dernières mesures</h2>
+    <div class="defile">
+      <table>
+        <thead><tr><th>#</th><th>Capteur</th><th>Température</th><th>Humidité</th><th>Date</th></tr></thead>
+        <tbody id="tableau"></tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}
+
+{% block script %}
+<script>
+  let P = { temp_min: 16, temp_max: 30, intervalle_secondes: 1200 };
+  let dernierId = null, derniereDate = null, decalage = 0, graphe = null;
+
+  const aujourdhui = () => { const d = new Date(), p = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+  const hors = t => t < P.temp_min || t > P.temp_max;
+
+  function flash(id) {
+    const el = document.getElementById(id);
+    el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 400);
+  }
+
+  // Compte à rebours : prochaine mesure = dernière mesure + intervalle
+  function tick() {
+    if (!derniereDate) return;
+    const maintenant = Date.now() + decalage;
+    const ecoule = (maintenant - derniereDate) / 1000;
+    const reste = P.intervalle_secondes - ecoule;
+    const el = document.getElementById("compteur");
+    if (reste >= 0) {
+      const m = Math.floor(reste / 60), s = Math.floor(reste % 60);
+      el.textContent = String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+      el.style.color = "";
+      document.getElementById("barre").style.width = (100 * ecoule / P.intervalle_secondes) + "%";
+    } else if (-reste < P.intervalle_secondes) {
+      el.textContent = "Imminente…";
+      el.style.color = "var(--doux)";
+      document.getElementById("barre").style.width = "100%";
+    } else {
+      el.textContent = "Capteur muet";
+      el.style.color = "var(--rouge)";
+    }
+  }
+  setInterval(tick, 1000);
+
+  async function chargerStats() {
+    const j = aujourdhui();
+    const r = await fetch(`/api/stats/?debut=${j}&fin=${j}`, { cache: "no-store" });
+    const s = await r.json();
+    document.getElementById("s-n").textContent = s.nombre;
+    document.getElementById("s-minmax").textContent =
+      s.nombre ? `${s.temp_min.toFixed(1)} / ${s.temp_max.toFixed(1)} °C` : "--";
+    document.getElementById("s-moy").textContent = s.nombre ? `${s.temp_moy.toFixed(1)} °C` : "--";
+    document.getElementById("s-hors").textContent = `${s.hors_plage} (${s.pourcentage_hors_plage} %)`;
+  }
+
+  async function chargerMesures() {
+    const r = await fetch("/api/mesures/?limit=30", { cache: "no-store" });
+    const mesures = await r.json();
+
+    const tbody = document.getElementById("tableau");
+    tbody.innerHTML = "";
+    mesures.forEach((x, i) => {
+      const tr = document.createElement("tr");
+      if (i === 0) tr.className = "nouvelle";
+      tr.innerHTML = `<td>${x.id}</td><td>${x.capteur_id}</td>
+        <td class="${hors(x.temperature) ? "hors" : ""}">${x.temperature.toFixed(1)} °C</td>
+        <td>${x.humidite.toFixed(1)} %</td><td>${fmtComplet(x.date_mesure)}</td>`;
+      tbody.appendChild(tr);
+    });
+
+    if (typeof Chart === "undefined") return;
+    const d = mesures.slice().reverse();
+    const labels = d.map(x => fmtHeure(x.date_mesure));
+    const n = d.length;
+    const jeux = [
+      { label: "Température (°C)", data: d.map(x => x.temperature), borderColor: "#ea580c",
+        backgroundColor: "rgba(234,88,12,.08)", fill: true, tension: .3, yAxisID: "y" },
+      { label: "Humidité (%)", data: d.map(x => x.humidite), borderColor: "#0284c7",
+        tension: .3, yAxisID: "y1" },
+      { label: "Seuil max", data: Array(n).fill(P.temp_max), borderColor: "#dc2626",
+        borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5, yAxisID: "y" },
+      { label: "Seuil min", data: Array(n).fill(P.temp_min), borderColor: "#2563eb",
+        borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5, yAxisID: "y" },
+    ];
+    if (!graphe) {
+      graphe = new Chart(document.getElementById("graphe"), {
+        type: "line", data: { labels, datasets: jeux },
+        options: {
+          responsive: true, maintainAspectRatio: false, animation: { duration: 400 },
+          interaction: { mode: "index", intersect: false },
+          scales: {
+            y: { position: "left", title: { display: true, text: "°C" } },
+            y1: { position: "right", title: { display: true, text: "%" }, grid: { drawOnChartArea: false } }
+          }
+        }
+      });
+    } else {
+      graphe.data.labels = labels;
+      jeux.forEach((j, i) => graphe.data.datasets[i].data = j.data);
+      graphe.update();
+    }
+  }
+
+  async function charger() {
+    try {
+      const r = await fetch("/api/etat/", { cache: "no-store" });
+      const e = await r.json();
+      P = e.parametres;
+      decalage = new Date(e.maintenant) - Date.now();
+      document.getElementById("plage").textContent = `${P.temp_min} °C → ${P.temp_max} °C`;
+      const iv = P.intervalle_secondes;
+      document.getElementById("intervalle").textContent =
+        "Intervalle : " + (iv >= 60 ? (iv / 60) + " min" : iv + " s");
+      connexion(true, "En direct · " + new Date().toLocaleTimeString("fr-FR"));
+
+      const m = e.derniere;
+      if (!m) { document.getElementById("statut").textContent = "Aucune mesure"; return; }
+
+      // On ne redessine que s'il y a une nouvelle mesure
+      if (m.id !== dernierId) {
+        const premiere = dernierId === null;
+        dernierId = m.id;
+        derniereDate = new Date(m.date_mesure).getTime();
+        document.getElementById("temp").textContent = m.temperature.toFixed(1) + " °C";
+        document.getElementById("hum").textContent = m.humidite.toFixed(1) + " %";
+        document.getElementById("capteur").textContent = "Capteur : " + m.capteur_id;
+        document.getElementById("heure").textContent = fmtHeure(m.date_mesure);
+        document.getElementById("date").textContent = fmtDate(m.date_mesure);
+        const st = document.getElementById("statut");
+        if (hors(m.temperature)) { st.textContent = "⚠️ Hors plage"; st.className = "badge alerte"; }
+        else { st.textContent = "✅ Normal"; st.className = "badge ok"; }
+        await Promise.all([chargerMesures(), chargerStats()]);
+        if (!premiere) { flash("c-temp"); flash("c-hum"); }
+      }
+      tick();
+    } catch (err) {
+      connexion(false, "Serveur injoignable");
+    }
+  }
+
+  charger();
+  setInterval(charger, 5000);
+</script>
+{% endblock %}

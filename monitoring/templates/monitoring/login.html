@@ -1,0 +1,14 @@
+{% extends "monitoring/base.html" %}
+{% block titre %}Connexion{% endblock %}
+{% block contenu %}
+<div class="panneau" style="max-width:380px;margin:60px auto">
+  <h1 style="margin-bottom:14px">🔐 Connexion</h1>
+  {% if form.errors %}<p class="hors" style="margin-bottom:12px">Identifiant ou mot de passe incorrect.</p>{% endif %}
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <p style="margin-bottom:10px"><input name="username" placeholder="Identifiant" autofocus required style="width:100%"></p>
+    <p style="margin-bottom:14px"><input name="password" type="password" placeholder="Mot de passe" required style="width:100%"></p>
+    <button class="btn btn-bleu" style="width:100%" type="submit">Se connecter</button>
+  </form>
+</div>
+{% endblock %}

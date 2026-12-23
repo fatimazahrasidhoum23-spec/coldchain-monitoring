@@ -1,0 +1,66 @@
+{% extends "monitoring/base.html" %}
+{% block titre %}Incident #{{ incident_id }}{% endblock %}
+{% block nav_inc %}actif{% endblock %}
+{% block style %}<style>
+  .fil { border-left:3px solid var(--bord); margin-left:8px; padding-left:18px; }
+  .ev { position:relative; margin-bottom:16px; } .ev::before { content:""; position:absolute; left:-25px; top:5px; width:12px; height:12px; border-radius:50%; background:var(--bleu); }
+  .ev.systeme::before { background:#94a3b8; } .ev.recu::before { background:var(--orange); } .ev.traite::before { background:var(--vert); }
+  .ev .qui { font-weight:700; } .ev .meta { font-size:12px; color:var(--doux); } .ev .txt { margin-top:3px; white-space:pre-wrap; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
+</style>{% endblock %}
+{% block contenu %}
+<p style="margin-bottom:8px"><a href="/incidents/">← Retour aux incidents</a></p>
+<h1 id="titre">Incident #{{ incident_id }}</h1>
+<p class="sous-titre" id="sous-titre">...</p>
+<div class="grille" id="cartes"></div>
+
+<div class="panneau" id="zone-actions" style="display:none">
+  <h2>✍️ Pointage et commentaires</h2>
+  <div class="actions">
+    <label class="barre-filtres"><label>Lieu (où êtes-vous / où allez-vous ?)<input id="lieu" placeholder="ex : Salle serveurs, étage 2" style="min-width:260px"></label></label>
+    <button class="btn btn-orange" onclick="agir('recu')">👀 J'ai bien reçu l'alerte</button>
+    <button class="btn btn-bleu" onclick="agir('traitement')">🛠️ Je traite le problème</button>
+    <button class="btn btn-vert" onclick="agir('traite')">✔️ Traitement terminé</button>
+  </div>
+  <div class="actions" style="margin-top:14px">
+    <textarea id="comm" rows="2" placeholder="Écrire un commentaire visible par les autres superviseurs…" style="flex:1;min-width:260px"></textarea>
+    <button class="btn btn-gris" onclick="agir('commentaire')">💬 Envoyer</button>
+  </div>
+  <p id="err" class="hors" style="margin-top:8px"></p>
+</div>
+<div class="panneau" id="info-droit" style="display:none"><p class="sous-titre" style="margin:0">Vous pourrez pointer et commenter quand l'incident aura été escaladé jusqu'à votre niveau.</p></div>
+
+<div class="panneau"><h2>🧾 Journal de l'incident</h2><div class="fil" id="fil"></div></div>
+{% endblock %}
+{% block script %}
+<script>
+  const ID = {{ incident_id }};
+  const ICONES = { recu: "👀", traitement: "🛠️", traite: "✔️", commentaire: "💬", systeme: "⚙️" };
+  async function agir(type) {
+    document.getElementById("err").textContent = "";
+    try {
+      await api(`/api/incidents/${ID}/action/`, "POST", { type, lieu: document.getElementById("lieu").value, commentaire: document.getElementById("comm").value });
+      document.getElementById("comm").value = ""; charger();
+    } catch (e) { document.getElementById("err").textContent = e.message; }
+  }
+  async function charger() {
+    const i = await api("/api/incidents/" + ID + "/");
+    const c = !i.ouvert ? "b-clos" : (i.statut == 1 ? "b-nouveau" : "b-persistant");
+    document.getElementById("titre").innerHTML = `Incident #${i.id} <span class="b-pill ${c}">${i.libelle_statut}</span>`;
+    document.getElementById("sous-titre").textContent =
+      `Capteur ${i.capteur_id} · ${i.sens === "chaud" ? "température trop haute" : "température trop basse"} · plage normale ${i.plage.min}–${i.plage.max} °C`;
+    document.getElementById("cartes").innerHTML = [
+      ["Début", fmtComplet(i.date_debut)], ["Fin", i.date_fin ? fmtComplet(i.date_fin) : "En cours"],
+      ["Durée", fmtDuree(i.duree_minutes) + (i.depasse_max ? " 🔥" : "")], ["Température max", i.temp_max + " °C"],
+      ["Température min", i.temp_min + " °C"], ["Niveau d'escalade", "Superviseur " + i.niveau],
+    ].map(([l, v]) => `<div class="carte"><div class="label">${l}</div><div class="valeur" style="font-size:22px">${v}</div></div>`).join("");
+    document.getElementById("zone-actions").style.display = i.peut_agir ? "block" : "none";
+    document.getElementById("info-droit").style.display = i.peut_agir ? "none" : "block";
+    document.getElementById("fil").innerHTML = i.actions.map(a => `
+      <div class="ev ${a.type}"><div class="qui">${ICONES[a.type]} ${esc(a.auteur)} — ${esc(a.libelle)}</div>
+      <div class="meta">${fmtComplet(a.date)}${a.lieu ? " · 📍 " + esc(a.lieu) : ""}</div>
+      ${a.commentaire ? `<div class="txt">${esc(a.commentaire)}</div>` : ""}</div>`).join("");
+  }
+  charger(); setInterval(charger, 10000); connexion(true, "En direct");
+</script>
+{% endblock %}

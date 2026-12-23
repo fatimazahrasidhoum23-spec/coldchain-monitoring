@@ -1,0 +1,45 @@
+{% extends "monitoring/base.html" %}
+{% block titre %}Utilisateurs{% endblock %}
+{% block nav_user %}actif{% endblock %}
+{% block contenu %}
+<h1>Utilisateurs et rôles</h1>
+<p class="sous-titre">Superviseur 1 est alerté en premier. Si l'incident persiste, Superviseur 2 puis Superviseur 3 et l'administrateur sont alertés (délais réglables dans Administration → Paramètres du monitoring).</p>
+<div class="panneau">
+  <h2>➕ Nouvel utilisateur</h2>
+  <div class="barre-filtres">
+    <label>Identifiant<input id="n-username"></label><label>Nom complet<input id="n-nom"></label>
+    <label>Mot de passe<input id="n-mdp" type="password"></label>
+    <label>Rôle<select id="n-role">{% for code, nom in roles %}<option value="{{ code }}" {% if code == "sup1" %}selected{% endif %}>{{ nom }}</option>{% endfor %}</select></label>
+    <button class="btn btn-bleu" onclick="creer()">Créer</button>
+  </div><p class="hors" id="err" style="margin-top:8px"></p>
+</div>
+<div class="panneau"><h2>👥 Comptes</h2>
+  <table><thead><tr><th>Identifiant</th><th>Nom</th><th>Rôle</th><th>Actif</th><th>Actions</th></tr></thead><tbody id="tbody"></tbody></table></div>
+{% endblock %}
+{% block script %}
+<script>
+  const ROLES = {{ roles_json|safe }};
+  const erreur = e => document.getElementById("err").textContent = e.message || "";
+  async function charger() {
+    const d = await api("/api/utilisateurs/");
+    document.getElementById("tbody").innerHTML = d.utilisateurs.map(u => `<tr>
+      <td>${esc(u.username)}${u.super ? " ⭐" : ""}</td><td>${esc(u.nom)}</td>
+      <td>${u.super ? "Administrateur" : `<select onchange="maj(${u.id}, {role: this.value})">${ROLES.map(([c, n]) =>
+        `<option value="${c}" ${u.role === c ? "selected" : ""}>${n}</option>`).join("")}${u.role ? "" : '<option selected>Sans rôle</option>'}</select>`}</td>
+      <td><input type="checkbox" ${u.actif ? "checked" : ""} onchange="maj(${u.id}, {actif: this.checked})"></td>
+      <td><button class="btn btn-gris btn-petit" onclick="mdp(${u.id})">Mot de passe</button>
+          <button class="btn btn-rouge btn-petit" onclick="suppr(${u.id}, '${esc(u.username)}')">Supprimer</button></td></tr>`).join("");
+  }
+  async function creer() {
+    try { await api("/api/utilisateurs/", "POST", { username: n("username"), nom: n("nom"), password: n("mdp"), role: n("role") });
+      for (const k of ["username", "nom", "mdp"]) document.getElementById("n-" + k).value = ""; erreur({}); charger();
+    } catch (e) { erreur(e); }
+  }
+  const n = k => document.getElementById("n-" + k).value;
+  async function maj(id, corps) { try { await api("/api/utilisateurs/" + id + "/", "POST", corps); erreur({}); } catch (e) { erreur(e); } charger(); }
+  function mdp(id) { const v = prompt("Nouveau mot de passe (4 caractères min.) :"); if (v) maj(id, { password: v }); }
+  async function suppr(id, nom) { if (!confirm("Supprimer le compte " + nom + " ?")) return;
+    try { await api("/api/utilisateurs/" + id + "/", "DELETE"); erreur({}); } catch (e) { erreur(e); } charger(); }
+  charger(); connexion(true, "En direct");
+</script>
+{% endblock %}

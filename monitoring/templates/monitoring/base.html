@@ -1,0 +1,168 @@
+{% load static roles %}<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block titre %}Cold Chain{% endblock %} · Monitoring</title>
+  <style>
+    :root {
+      --bg: #f1f5f9; --carte: #ffffff; --texte: #1e293b; --doux: #64748b; --bord: #e2e8f0;
+      --bleu: #0284c7; --orange: #ea580c; --vert: #16a34a; --rouge: #dc2626; --nav: #0f172a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", Arial, sans-serif; background: var(--bg); color: var(--texte); }
+
+    nav {
+      background: var(--nav); color: #fff; padding: 0 24px;
+      display: flex; align-items: center; gap: 28px; flex-wrap: wrap; min-height: 60px;
+    }
+    nav .logo { font-weight: 700; font-size: 19px; }
+    nav .logo span { color: #38bdf8; }
+    nav a {
+      color: #cbd5e1; text-decoration: none; font-size: 15px; padding: 19px 0;
+      border-bottom: 3px solid transparent;
+    }
+    nav a:hover { color: #fff; }
+    nav a.actif { color: #fff; border-bottom-color: #38bdf8; }
+    nav .droite { margin-left: auto; }
+
+    main { padding: 24px; max-width: 1300px; margin: 0 auto; }
+    h1 { font-size: 24px; margin-bottom: 4px; }
+    .sous-titre { color: var(--doux); margin-bottom: 22px; font-size: 14px; }
+
+    .grille { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-bottom: 22px; }
+    .carte { background: var(--carte); border-radius: 14px; padding: 18px 20px; box-shadow: 0 2px 8px rgba(0,0,0,.05); transition: transform .3s; }
+    .carte.flash { transform: scale(1.03); }
+    .carte .label { font-size: 12px; color: var(--doux); text-transform: uppercase; letter-spacing: .6px; }
+    .carte .valeur { font-size: 34px; font-weight: 700; margin-top: 6px; }
+    .carte .petit { font-size: 13px; color: #94a3b8; margin-top: 4px; }
+
+    .badge { display: inline-block; padding: 5px 12px; border-radius: 999px; font-weight: 600; font-size: 13px; margin-top: 10px; }
+    .ok { background: #dcfce7; color: #166534; }
+    .alerte { background: #fee2e2; color: #991b1b; }
+    .attente { background: #fef3c7; color: #92400e; }
+
+    .panneau { background: var(--carte); border-radius: 14px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.05); margin-bottom: 22px; }
+    .panneau h2 { font-size: 17px; margin-bottom: 14px; }
+    .zone-graphe { position: relative; height: 300px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px; text-align: left; border-bottom: 1px solid var(--bord); }
+    th { background: #f8fafc; color: #475569; position: sticky; top: 0; }
+    .defile { max-height: 420px; overflow: auto; }
+    .hors { color: var(--rouge); font-weight: 600; }
+    tr.nouvelle { animation: surligne 2s; }
+    @keyframes surligne { from { background: #fef9c3; } to { background: transparent; } }
+
+    .btn { border: none; border-radius: 8px; padding: 9px 16px; font-size: 14px; cursor: pointer; font-weight: 600; text-decoration: none; display: inline-block; }
+    .btn-bleu { background: var(--bleu); color: #fff; }
+    .btn-vert { background: var(--vert); color: #fff; }
+    .btn-gris { background: #e2e8f0; color: var(--texte); }
+    .btn:hover { opacity: .9; }
+
+    .direct { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cbd5e1; }
+    .point { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; animation: pulse 1.5s infinite; }
+    .point.off { background: #ef4444; animation: none; }
+    @keyframes pulse { 50% { opacity: .3; } }
+
+    .b-nouveau { background: #fee2e2; color: #991b1b; } .b-persistant { background: #ffedd5; color: #9a3412; }
+    .b-clos { background: #dcfce7; color: #166534; } .b-pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+    input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background:#fff; }
+    .barre-filtres { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
+    .barre-filtres label { font-size:12px; color:var(--doux); display:flex; flex-direction:column; gap:4px; }
+    .btn-rouge { background: var(--rouge); color:#fff; } .btn-orange { background: var(--orange); color:#fff; }
+    .btn-petit { padding: 5px 10px; font-size: 12px; }
+    #bandeau { display:none; background:#fee2e2; color:#991b1b; padding:10px 24px; font-weight:600; font-size:14px; }
+    #bandeau a { color:#991b1b; }
+    .cloche { position:relative; cursor:pointer; font-size:20px; user-select:none; }
+    .cloche .nb { position:absolute; top:-8px; right:-10px; background:#ef4444; color:#fff; border-radius:999px; font-size:11px; padding:1px 6px; display:none; }
+    #liste-notifs { display:none; position:absolute; right:0; top:34px; width:360px; max-height:420px; overflow:auto; background:#fff; color:var(--texte);
+      border-radius:12px; box-shadow:0 8px 30px rgba(0,0,0,.25); z-index:50; font-size:14px; }
+    #liste-notifs div.n { padding:10px 14px; border-bottom:1px solid var(--bord); cursor:pointer; }
+    #liste-notifs div.n.nonlue { background:#eff6ff; font-weight:600; }
+    #liste-notifs small { color:var(--doux); display:block; font-weight:400; margin-top:2px; }
+    nav form { display:inline; } nav .lien-btn { background:none; border:none; color:#cbd5e1; cursor:pointer; font:inherit; font-size:14px; }
+    @media (max-width: 600px) { main { padding: 16px; } .carte .valeur { font-size: 28px; } }
+  </style>
+  {% block style %}{% endblock %}
+</head>
+<body>
+  <nav>
+    <div class="logo">❄️ Cold <span>Chain</span></div>
+    {% if user.is_authenticated %}
+    <a href="/" class="{% block nav_live %}{% endblock %}">Temps réel</a>
+    <a href="/historique/" class="{% block nav_histo %}{% endblock %}">Historique &amp; statistiques</a>
+    <a href="/incidents/" class="{% block nav_inc %}{% endblock %}">Incidents</a>
+    {% if user|role_code == "admin" %}
+    <a href="/utilisateurs/" class="{% block nav_user %}{% endblock %}">Utilisateurs</a>
+    <a href="/testeur/" class="{% block nav_test %}{% endblock %}">Testeur</a>
+    {% endif %}
+    {% if user.is_superuser %}<a href="/admin/">Administration</a>{% endif %}
+    <div class="droite direct">
+      <div class="point" id="point"></div><span id="etat-connexion">...</span>
+      <div class="cloche" id="cloche" onclick="basculeNotifs(event)">🔔<span class="nb" id="nb-notifs">0</span>
+        <div id="liste-notifs"></div></div>
+      <span>👤 {{ user.get_full_name|default:user.username }} · <b>{{ user|role_nom }}</b></span>
+      <form method="post" action="/logout/">{% csrf_token %}<button class="lien-btn" type="submit">Déconnexion</button></form>
+    </div>
+    {% endif %}
+  </nav>
+  <div id="bandeau"></div>
+  <main>
+    {% block contenu %}{% endblock %}
+  </main>
+  <script src="{% static 'monitoring/chart.umd.min.js' %}"></script>
+  <script>
+    function fmtHeure(iso) { return new Date(iso).toLocaleTimeString("fr-FR"); }
+    function fmtDate(iso)  { return new Date(iso).toLocaleDateString("fr-FR"); }
+    function fmtComplet(iso) { return new Date(iso).toLocaleString("fr-FR"); }
+    const CSRF = "{{ csrf_token }}";
+    const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    function fmtDuree(min) { const h = Math.floor(min / 60), m = min % 60; return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`; }
+    async function api(url, methode = "GET", corps = null) {
+      const r = await fetch(url, { method: methode, cache: "no-store",
+        headers: { "X-CSRFToken": CSRF, "Content-Type": "application/json" }, body: corps ? JSON.stringify(corps) : null });
+      let d = {}; try { d = await r.json(); } catch (e) {}
+      if (!r.ok) throw new Error(d.erreur || ("Erreur " + r.status));
+      return d;
+    }
+    function connexion(ok, texte) {
+      if (!document.getElementById("point")) return;
+      document.getElementById("point").classList.toggle("off", !ok);
+      document.getElementById("etat-connexion").textContent = texte;
+    }
+  </script>
+  {% if user.is_authenticated %}
+  <script>
+    function basculeNotifs(e) {
+      if (e.target.closest("#liste-notifs")) return;
+      const l = document.getElementById("liste-notifs");
+      l.style.display = l.style.display === "block" ? "none" : "block";
+    }
+    async function ouvrirNotif(id, inc) {
+      try { await api("/api/notifications/lire/", "POST", { id }); } catch (e) {}
+      if (inc) location.href = "/incidents/" + inc + "/";
+    }
+    async function toutLire(e) { e.stopPropagation(); await api("/api/notifications/lire/", "POST", {}); majNotifs(); }
+    async function majNotifs() {
+      try {
+        const d = await api("/api/notifications/");
+        const nb = document.getElementById("nb-notifs");
+        nb.textContent = d.non_lues; nb.style.display = d.non_lues ? "inline" : "none";
+        const b = document.getElementById("bandeau");
+        if (d.incidents_ouverts) { b.style.display = "block";
+          b.innerHTML = `⚠️ ${d.incidents_ouverts} incident(s) ouvert(s) — <a href="/incidents/?etat=ouvert">voir les incidents</a>`; }
+        else b.style.display = "none";
+        document.getElementById("liste-notifs").innerHTML =
+          `<div class="n" onclick="toutLire(event)" style="text-align:right;color:#0284c7">Tout marquer comme lu</div>` +
+          (d.notifications.map(n => `<div class="n ${n.lue ? "" : "nonlue"}" onclick="ouvrirNotif(${n.id}, ${n.incident || 0})">
+            ${esc(n.message)}<small>${fmtComplet(n.date)}</small></div>`).join("") || `<div class="n">Aucune notification</div>`);
+      } catch (e) {}
+    }
+    majNotifs(); setInterval(majNotifs, 10000);
+    document.addEventListener("click", e => { if (!e.target.closest("#cloche")) document.getElementById("liste-notifs").style.display = "none"; });
+  </script>
+  {% endif %}
+  {% block script %}{% endblock %}
+</body>
+</html>

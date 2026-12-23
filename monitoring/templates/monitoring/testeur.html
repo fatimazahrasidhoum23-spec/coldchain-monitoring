@@ -1,0 +1,52 @@
+{% extends "monitoring/base.html" %}
+{% block titre %}Testeur{% endblock %}
+{% block nav_test %}actif{% endblock %}
+{% block style %}<style>pre { background:#0f172a; color:#e2e8f0; padding:14px; border-radius:10px; overflow:auto; font-size:13px; }
+  .rangee { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; align-items:flex-end; }</style>{% endblock %}
+{% block contenu %}
+<h1>🧪 Testeur d'incidents</h1>
+<p class="sous-titre">Simule des mesures sans l'ESP8266 (capteur <b>capteur_test</b>). Plage normale : {{ p.temp_min }}–{{ p.temp_max }} °C ·
+  escalade : Sup2 après {{ p.delai_sup2_minutes }} min, Sup3 après {{ p.delai_sup3_minutes }} min.</p>
+
+<div class="panneau"><h2>1. Envoyer une mesure</h2>
+  <div class="rangee">
+    <button class="btn btn-vert" onclick="envoyer({scenario:'normal'})">✅ Normale (23 °C)</button>
+    <button class="btn btn-rouge" onclick="envoyer({scenario:'chaud'})">🔥 Trop chaud (34 °C)</button>
+    <button class="btn btn-bleu" onclick="envoyer({scenario:'froid'})">❄️ Trop froid (10 °C)</button>
+    <label class="barre-filtres"><label>Température libre<input id="t" type="number" step="0.1" value="28" style="width:110px"></label></label>
+    <button class="btn btn-gris" onclick="envoyer({temperature: parseFloat(t.value)})">Envoyer</button>
+  </div>
+  <h2 style="margin-top:18px">2. Faire passer le temps (tester l'escalade)</h2>
+  <div class="rangee">
+    <button class="btn btn-orange" onclick="envoyer({avancer_minutes:30})">⏩ +30 min</button>
+    <button class="btn btn-orange" onclick="envoyer({avancer_minutes:65})">⏩ +65 min (→ Sup2)</button>
+    <button class="btn btn-orange" onclick="envoyer({avancer_minutes:185})">⏩ +185 min (→ Sup3 + admin)</button>
+    <button class="btn btn-orange" onclick="envoyer({avancer_minutes:620})">⏩ +10 h (durée max)</button>
+    <button class="btn btn-gris" onclick="reset()">🗑️ Effacer les données de test</button>
+  </div>
+  <p class="sous-titre">Statut renvoyé : <b>0</b> normal · <b>1</b> nouvel incident · <b>2</b> incident persistant.</p>
+  <pre id="sortie">La réponse de l'API s'affichera ici.</pre>
+</div>
+
+<div class="panneau"><h2>Avec Postman</h2>
+<pre>POST  http://localhost:8000/api/tester/
+Content-Type: application/json
+
+{"scenario": "chaud"}                          → ouvre un incident (statut 1)
+{"scenario": "chaud"}                          → incident persistant (statut 2)
+{"avancer_minutes": 65}                        → escalade vers le Superviseur 2
+{"temperature": 35.5, "humidite": 60}          → température libre
+{"scenario": "normal"}                         → clôture l'incident (statut 0)
+
+DELETE http://localhost:8000/api/tester/       → efface les données de capteur_test
+GET    http://localhost:8000/api/tester/       → mode d'emploi</pre></div>
+{% endblock %}
+{% block script %}
+<script>
+  const sortie = document.getElementById("sortie");
+  async function envoyer(corps) { try { sortie.textContent = JSON.stringify(await api("/api/tester/", "POST", corps), null, 2); majNotifs(); } catch (e) { sortie.textContent = e.message; } }
+  async function reset() { if (!confirm("Supprimer les mesures et incidents de capteur_test ?")) return;
+    sortie.textContent = JSON.stringify(await api("/api/tester/", "DELETE"), null, 2); majNotifs(); }
+  connexion(true, "En direct");
+</script>
+{% endblock %}

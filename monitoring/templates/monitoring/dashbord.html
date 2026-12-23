@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cold Chain - Monitoring</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: #f1f5f9;
+      color: #1e293b;
+      padding: 24px;
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 12px; margin-bottom: 24px;
+    }
+    h1 { font-size: 26px; }
+    h1 span { color: #0284c7; }
+    .live {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 14px; color: #475569;
+    }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #22c55e; animation: pulse 1.5s infinite;
+    }
+    .dot.off { background: #ef4444; animation: none; }
+    @keyframes pulse { 50% { opacity: .3; } }
+
+    .cards {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px; margin-bottom: 24px;
+    }
+    .card {
+      background: #fff; border-radius: 14px; padding: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.06);
+      transition: transform .3s;
+    }
+    .card.flash { transform: scale(1.03); }
+    .card .label { font-size: 13px; color: #64748b; text-transform: uppercase; letter-spacing: .5px; }
+    .card .value { font-size: 40px; font-weight: 700; margin-top: 8px; }
+    .card .sub { font-size: 13px; color: #94a3b8; margin-top: 4px; }
+    .temp .value { color: #ea580c; }
+    .hum .value { color: #0284c7; }
+
+    .badge {
+      display: inline-block; padding: 6px 14px; border-radius: 999px;
+      font-weight: 600; font-size: 15px; margin-top: 12px;
+    }
+    .ok { background: #dcfce7; color: #166534; }
+    .alerte { background: #fee2e2; color: #991b1b; }
+
+    .panel {
+      background: #fff; border-radius: 14px; padding: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.06); margin-bottom: 24px;
+    }
+    .panel h2 { font-size: 18px; margin-bottom: 14px; }
+    .chart-box { position: relative; height: 280px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px; text-align: left; border-bottom: 1px solid #e2e8f0; }
+    th { background: #f8fafc; color: #475569; }
+    tr.new { animation: newrow 2s; }
+    @keyframes newrow { from { background: #fef9c3; } to { background: transparent; } }
+    .hors { color: #dc2626; font-weight: 600; }
+    .table-wrap { overflow-x: auto; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>❄️ Cold Chain <span>Monitoring</span></h1>
+    <div class="live">
+      <div class="dot" id="dot"></div>
+      <span id="etat">Connexion...</span>
+    </div>
+  </header>
+
+  <div class="cards">
+    <div class="card temp" id="cardTemp">
+      <div class="label">Température</div>
+      <div class="value" id="temp">--</div>
+      <div class="sub">Plage normale : 16 °C → 30 °C</div>
+      <div class="badge" id="statut">--</div>
+    </div>
+    <div class="card hum" id="cardHum">
+      <div class="label">Humidité</div>
+      <div class="value" id="hum">--</div>
+      <div class="sub" id="capteur">Capteur : --</div>
+    </div>
+    <div class="card">
+      <div class="label">Dernière mesure</div>
+      <div class="value" style="font-size:28px" id="heure">--</div>
+      <div class="sub" id="date">--</div>
+    </div>
+    <div class="card">
+      <div class="label">Nombre de mesures</div>
+      <div class="value" style="font-size:28px" id="total">--</div>
+      <div class="sub" id="minmax">Min / Max : --</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>📈 Évolution (20 dernières mesures)</h2>
+    <div class="chart-box"><canvas id="graphe"></canvas></div>
+  </div>
+
+  <div class="panel">
+    <h2>📋 Historique</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>#</th><th>Capteur</th><th>Température</th><th>Humidité</th><th>Date</th></tr>
+        </thead>
+        <tbody id="tableau"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <script>
+    const API = "/api/mesures/";
+    const T_MIN = 16, T_MAX = 30;
+    let dernierId = null;
+    let graphe = null;
+
+    function formatDate(iso) {
+      const d = new Date(iso);
+      return {
+        heure: d.toLocaleTimeString("fr-FR"),
+        date: d.toLocaleDateString("fr-FR"),
+        complet: d.toLocaleString("fr-FR")
+      };
+    }
+
+    function flash(id) {
+      const el = document.getElementById(id);
+      el.classList.add("flash");
+      setTimeout(() => el.classList.remove("flash"), 400);
+    }
+
+    function afficher(mesures) {
+      const m = mesures[0];
+      const d = formatDate(m.date_mesure);
+
+      document.getElementById("temp").textContent = m.temperature.toFixed(1) + " °C";
+      document.getElementById("hum").textContent = m.humidite.toFixed(1) + " %";
+      document.getElementById("capteur").textContent = "Capteur : " + m.capteur_id;
+      document.getElementById("heure").textContent = d.heure;
+      document.getElementById("date").textContent = d.date;
+      document.getElementById("total").textContent = mesures.length;
+
+      const temps = mesures.map(x => x.temperature);
+      document.getElementById("minmax").textContent =
+        "Min " + Math.min(...temps).toFixed(1) + " °C / Max " + Math.max(...temps).toFixed(1) + " °C";
+
+      const statut = document.getElementById("statut");
+      if (m.temperature < T_MIN || m.temperature > T_MAX) {
+        statut.textContent = "⚠️ Hors plage";
+        statut.className = "badge alerte";
+      } else {
+        statut.textContent = "✅ Normal";
+        statut.className = "badge ok";
+      }
+
+      // Tableau (20 dernieres)
+      const tbody = document.getElementById("tableau");
+      tbody.innerHTML = "";
+      mesures.slice(0, 20).forEach((x, i) => {
+        const hors = x.temperature < T_MIN || x.temperature > T_MAX;
+        const tr = document.createElement("tr");
+        if (i === 0) tr.className = "new";
+        tr.innerHTML =
+          "<td>" + x.id + "</td>" +
+          "<td>" + x.capteur_id + "</td>" +
+          "<td class='" + (hors ? "hors" : "") + "'>" + x.temperature.toFixed(1) + " °C</td>" +
+          "<td>" + x.humidite.toFixed(1) + " %</td>" +
+          "<td>" + formatDate(x.date_mesure).complet + "</td>";
+        tbody.appendChild(tr);
+      });
+
+      // Graphe (ordre chronologique)
+      if (typeof Chart === "undefined") return;
+      const derniers = mesures.slice(0, 20).reverse();
+      const labels = derniers.map(x => formatDate(x.date_mesure).heure);
+      const dataT = derniers.map(x => x.temperature);
+      const dataH = derniers.map(x => x.humidite);
+
+      if (!graphe) {
+        graphe = new Chart(document.getElementById("graphe"), {
+          type: "line",
+          data: {
+            labels: labels,
+            datasets: [
+              { label: "Température (°C)", data: dataT, borderColor: "#ea580c",
+                backgroundColor: "rgba(234,88,12,.1)", fill: true, tension: .3, yAxisID: "y" },
+              { label: "Humidité (%)", data: dataH, borderColor: "#0284c7",
+                backgroundColor: "rgba(2,132,199,.05)", fill: false, tension: .3, yAxisID: "y1" }
+            ]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false, animation: { duration: 500 },
+            scales: {
+              y:  { position: "left",  title: { display: true, text: "°C" } },
+              y1: { position: "right", title: { display: true, text: "%" }, grid: { drawOnChartArea: false } }
+            }
+          }
+        });
+      } else {
+        graphe.data.labels = labels;
+        graphe.data.datasets[0].data = dataT;
+        graphe.data.datasets[1].data = dataH;
+        graphe.update();
+      }
+    }
+
+    async function charger() {
+      const dot = document.getElementById("dot");
+      const etat = document.getElementById("etat");
+      try {
+        const rep = await fetch(API, { cache: "no-store" });
+        const mesures = await rep.json();
+        dot.classList.remove("off");
+        etat.textContent = "En direct · actualisé à " + new Date().toLocaleTimeString("fr-FR");
+
+        if (mesures.length === 0) {
+          etat.textContent = "En attente de la première mesure...";
+          return;
+        }
+        // On met à jour l'affichage seulement s'il y a une nouvelle mesure
+        if (mesures[0].id !== dernierId) {
+          const premiereFois = dernierId === null;
+          dernierId = mesures[0].id;
+          afficher(mesures);
+          if (!premiereFois) { flash("cardTemp"); flash("cardHum"); }
+        }
+      } catch (e) {
+        dot.classList.add("off");
+        etat.textContent = "Serveur injoignable";
+      }
+    }
+
+    charger();
+    setInterval(charger, 5000);  // toutes les 5 secondes
+  </script>
+</body>
+</html>

@@ -1,0 +1,205 @@
+{% extends "monitoring/base.html" %}
+{% block titre %}Historique{% endblock %}
+{% block nav_histo %}actif{% endblock %}
+
+{% block style %}
+<style>
+  .filtres { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+  .champ { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--doux); }
+  .champ input, .champ select {
+    border: 1px solid var(--bord); border-radius: 8px; padding: 8px 10px; font-size: 14px;
+    color: var(--texte); background: #fff; min-width: 190px;
+  }
+  .raccourcis { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .raccourcis button { font-weight: 500; }
+  .vide { text-align: center; color: var(--doux); padding: 30px; }
+</style>
+{% endblock %}
+
+{% block contenu %}
+  <h1>Historique &amp; statistiques</h1>
+  <p class="sous-titre">Choisissez une période dans le calendrier pour consulter les mesures, les statistiques et exporter en Excel.</p>
+
+  <div class="panneau">
+    <div class="filtres">
+      <label class="champ">Du
+        <input type="datetime-local" id="debut">
+      </label>
+      <label class="champ">Au
+        <input type="datetime-local" id="fin">
+      </label>
+      <label class="champ">Capteur
+        <select id="capteur"><option value="">Tous les capteurs</option></select>
+      </label>
+      <button class="btn btn-bleu" onclick="rechercher()">🔍 Afficher</button>
+      <a class="btn btn-vert" id="btn-excel" href="/api/export/">📥 Exporter Excel</a>
+    </div>
+    <div class="raccourcis">
+      <button class="btn btn-gris" onclick="periode(1)">Dernière heure</button>
+      <button class="btn btn-gris" onclick="periodeJour(0)">Aujourd'hui</button>
+      <button class="btn btn-gris" onclick="periodeJour(1)">Hier</button>
+      <button class="btn btn-gris" onclick="periode(24 * 7)">7 derniers jours</button>
+      <button class="btn btn-gris" onclick="periode(24 * 30)">30 derniers jours</button>
+      <button class="btn btn-gris" onclick="toutEffacer()">Tout</button>
+    </div>
+  </div>
+
+  <div class="grille">
+    <div class="carte"><div class="label">Nombre de mesures</div><div class="valeur" style="font-size:28px" id="s-n">--</div></div>
+    <div class="carte"><div class="label">Température min</div><div class="valeur" style="font-size:28px;color:#2563eb" id="s-tmin">--</div></div>
+    <div class="carte"><div class="label">Température max</div><div class="valeur" style="font-size:28px;color:var(--rouge)" id="s-tmax">--</div></div>
+    <div class="carte"><div class="label">Température moyenne</div><div class="valeur" style="font-size:28px;color:var(--orange)" id="s-tmoy">--</div></div>
+    <div class="carte"><div class="label">Humidité moyenne</div><div class="valeur" style="font-size:28px;color:var(--bleu)" id="s-hmoy">--</div><div class="petit" id="s-hminmax"></div></div>
+    <div class="carte"><div class="label">Hors plage</div><div class="valeur" style="font-size:28px" id="s-hors">--</div><div class="petit" id="s-plage"></div></div>
+  </div>
+
+  <div class="panneau">
+    <h2>📈 Courbe de la période</h2>
+    <div class="zone-graphe"><canvas id="graphe"></canvas></div>
+  </div>
+
+  <div class="panneau">
+    <h2>📋 Mesures de la période <span style="color:var(--doux);font-weight:400" id="compte"></span></h2>
+    <div class="defile">
+      <table>
+        <thead><tr><th>#</th><th>Capteur</th><th>Date</th><th>Heure</th><th>Température</th><th>Humidité</th><th>Statut</th></tr></thead>
+        <tbody id="tableau"></tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}
+
+{% block script %}
+<script>
+  let P = { temp_min: 16, temp_max: 30 };
+  let graphe = null;
+
+  // Date -> valeur pour <input type="datetime-local"> (heure locale)
+  function versInput(d) {
+    const p = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  function periode(heures) {
+    const fin = new Date(), debut = new Date(fin - heures * 3600 * 1000);
+    document.getElementById("debut").value = versInput(debut);
+    document.getElementById("fin").value = versInput(fin);
+    rechercher();
+  }
+  function periodeJour(joursAvant) {
+    const d = new Date(); d.setDate(d.getDate() - joursAvant);
+    const debut = new Date(d); debut.setHours(0, 0, 0, 0);
+    const fin = new Date(d); fin.setHours(23, 59, 0, 0);
+    document.getElementById("debut").value = versInput(debut);
+    document.getElementById("fin").value = versInput(fin);
+    rechercher();
+  }
+  function toutEffacer() {
+    document.getElementById("debut").value = "";
+    document.getElementById("fin").value = "";
+    rechercher();
+  }
+
+  function parametres() {
+    const q = new URLSearchParams();
+    const debut = document.getElementById("debut").value;
+    const fin = document.getElementById("fin").value;
+    const capteur = document.getElementById("capteur").value;
+    // datetime-local est en heure locale : on envoie l'ISO complet avec le fuseau
+    if (debut) q.set("debut", new Date(debut).toISOString());
+    if (fin) q.set("fin", new Date(fin).toISOString());
+    if (capteur) q.set("capteur", capteur);
+    return q.toString();
+  }
+
+  async function rechercher() {
+    const q = parametres();
+    document.getElementById("btn-excel").href = "/api/export/?" + q;
+    try {
+      const [rs, rm] = await Promise.all([
+        fetch("/api/stats/?" + q, { cache: "no-store" }),
+        fetch("/api/mesures/?" + q, { cache: "no-store" }),
+      ]);
+      const s = await rs.json(), mesures = await rm.json();
+      connexion(true, "Connecté");
+      afficherStats(s);
+      afficherTableau(mesures);
+      afficherGraphe(mesures);
+    } catch (e) {
+      connexion(false, "Serveur injoignable");
+    }
+  }
+
+  function afficherStats(s) {
+    const v = (x, u) => x === null || x === undefined ? "--" : x.toFixed(1) + " " + u;
+    document.getElementById("s-n").textContent = s.nombre;
+    document.getElementById("s-tmin").textContent = v(s.temp_min, "°C");
+    document.getElementById("s-tmax").textContent = v(s.temp_max, "°C");
+    document.getElementById("s-tmoy").textContent = v(s.temp_moy, "°C");
+    document.getElementById("s-hmoy").textContent = v(s.hum_moy, "%");
+    document.getElementById("s-hminmax").textContent =
+      s.nombre ? `min ${s.hum_min.toFixed(0)} % · max ${s.hum_max.toFixed(0)} %` : "";
+    document.getElementById("s-hors").textContent = `${s.hors_plage} (${s.pourcentage_hors_plage} %)`;
+    document.getElementById("s-plage").textContent = `Plage normale : ${P.temp_min} → ${P.temp_max} °C`;
+  }
+
+  function afficherTableau(mesures) {
+    const tbody = document.getElementById("tableau");
+    document.getElementById("compte").textContent = `(${mesures.length})`;
+    if (!mesures.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="vide">Aucune mesure sur cette période</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = mesures.map(x => {
+      const h = x.temperature < P.temp_min || x.temperature > P.temp_max;
+      return `<tr><td>${x.id}</td><td>${x.capteur_id}</td><td>${fmtDate(x.date_mesure)}</td>
+        <td>${fmtHeure(x.date_mesure)}</td>
+        <td class="${h ? "hors" : ""}">${x.temperature.toFixed(1)} °C</td>
+        <td>${x.humidite.toFixed(1)} %</td>
+        <td><span class="badge ${h ? "alerte" : "ok"}" style="margin:0">${h ? "Hors plage" : "Normal"}</span></td></tr>`;
+    }).join("");
+  }
+
+  function afficherGraphe(mesures) {
+    if (typeof Chart === "undefined") return;
+    const d = mesures.slice().reverse();
+    const plusieursJours = d.length && fmtDate(d[0].date_mesure) !== fmtDate(d[d.length - 1].date_mesure);
+    const labels = d.map(x => plusieursJours ? fmtComplet(x.date_mesure) : fmtHeure(x.date_mesure));
+    const n = d.length;
+    const jeux = [
+      { label: "Température (°C)", data: d.map(x => x.temperature), borderColor: "#ea580c",
+        backgroundColor: "rgba(234,88,12,.08)", fill: true, tension: .3, yAxisID: "y", pointRadius: n > 200 ? 0 : 2 },
+      { label: "Humidité (%)", data: d.map(x => x.humidite), borderColor: "#0284c7",
+        tension: .3, yAxisID: "y1", pointRadius: n > 200 ? 0 : 2 },
+      { label: "Seuil max", data: Array(n).fill(P.temp_max), borderColor: "#dc2626",
+        borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5, yAxisID: "y" },
+      { label: "Seuil min", data: Array(n).fill(P.temp_min), borderColor: "#2563eb",
+        borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5, yAxisID: "y" },
+    ];
+    if (graphe) graphe.destroy();
+    graphe = new Chart(document.getElementById("graphe"), {
+      type: "line", data: { labels, datasets: jeux },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: { ticks: { maxTicksLimit: 12 } },
+          y: { position: "left", title: { display: true, text: "°C" } },
+          y1: { position: "right", title: { display: true, text: "%" }, grid: { drawOnChartArea: false } }
+        }
+      }
+    });
+  }
+
+  async function init() {
+    try {
+      const r = await fetch("/api/etat/", { cache: "no-store" });
+      const e = await r.json();
+      P = e.parametres;
+      const sel = document.getElementById("capteur");
+      e.capteurs.forEach(c => sel.insertAdjacentHTML("beforeend", `<option value="${c}">${c}</option>`));
+    } catch (err) {}
+    periodeJour(0);  // par défaut : aujourd'hui
+  }
+  init();
+</script>
+{% endblock %}

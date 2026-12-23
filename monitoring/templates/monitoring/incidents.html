@@ -1,0 +1,109 @@
+{% extends "monitoring/base.html" %}
+{% block titre %}Incidents{% endblock %}
+{% block nav_inc %}actif{% endblock %}
+{% block style %}<style>
+  .cal { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; }
+  .cal .e { text-align:center; font-size:12px; color:var(--doux); font-weight:700; }
+  .cal .j { min-height:58px; border:1px solid var(--bord); border-radius:8px; padding:5px 7px; font-size:13px; cursor:pointer; background:#fff; }
+  .cal .j:hover { border-color:var(--bleu); } .cal .j.sel { outline:2px solid var(--bleu); }
+  .cal .j.vide { background:transparent; border:none; cursor:default; }
+  .cal .j .n { display:inline-block; margin-top:4px; padding:1px 8px; border-radius:99px; font-size:12px; font-weight:700; background:#fef3c7; color:#92400e; }
+  .cal .j .n.ouv { background:#fee2e2; color:#991b1b; }
+  .en-tete-cal { display:flex; align-items:center; gap:12px; margin-bottom:12px; } .en-tete-cal b { min-width:140px; text-align:center; }
+  tr.lien { cursor:pointer; } tr.lien:hover { background:#f8fafc; }
+</style>{% endblock %}
+{% block contenu %}
+<h1>Gestion des incidents</h1>
+<p class="sous-titre">Un incident s'ouvre dès que la température sort de la plage normale et se clôture quand elle revient.</p>
+
+<div class="grille">
+  <div class="carte"><div class="label">Incidents (filtre)</div><div class="valeur" id="k-total">--</div></div>
+  <div class="carte"><div class="label">Ouverts</div><div class="valeur" style="color:var(--rouge)" id="k-ouv">--</div></div>
+  <div class="carte"><div class="label">Clôturés</div><div class="valeur" style="color:var(--vert)" id="k-clos">--</div></div>
+  <div class="carte"><div class="label">Durée moyenne</div><div class="valeur" style="font-size:26px" id="k-moy">--</div></div>
+</div>
+
+<div class="panneau">
+  <h2>🗓️ Calendrier</h2>
+  <div class="en-tete-cal"><button class="btn btn-gris btn-petit" onclick="moisPrec(-1)">◀</button><b id="titre-mois"></b>
+    <button class="btn btn-gris btn-petit" onclick="moisPrec(1)">▶</button>
+    <span class="sous-titre" style="margin:0">Cliquez sur un jour pour filtrer (rouge = au moins un incident encore ouvert)</span></div>
+  <div class="cal" id="cal"></div>
+</div>
+
+<div class="panneau">
+  <h2>🔎 Filtres</h2>
+  <div class="barre-filtres">
+    <label>Début<input type="datetime-local" id="f-debut"></label>
+    <label>Fin<input type="datetime-local" id="f-fin"></label>
+    <label>État<select id="f-etat"><option value="">Tous</option><option value="ouvert">Ouverts</option>
+      <option value="1">Nouveaux</option><option value="2">Persistants</option><option value="clos">Clôturés</option></select></label>
+    <label>Capteur<input id="f-capteur" placeholder="tous"></label>
+    <button class="btn btn-bleu" onclick="charger()">Appliquer</button>
+    <button class="btn btn-gris" onclick="resetFiltres()">Réinitialiser</button>
+    <a class="btn btn-vert" id="btn-export" href="/api/incidents/export/">📥 Exporter Excel</a>
+  </div>
+</div>
+
+<div class="panneau">
+  <h2>📋 Journal des incidents</h2>
+  <div class="defile"><table>
+    <thead><tr><th>#</th><th>Capteur</th><th>État</th><th>Début</th><th>Fin</th><th>Durée</th><th>Max</th><th>Min</th><th>Niveau</th></tr></thead>
+    <tbody id="tbody"></tbody></table></div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+  let moisCourant = new Date(); moisCourant.setDate(1);
+  const q = new URLSearchParams(location.search);
+  if (q.get("etat")) document.getElementById("f-etat").value = q.get("etat");
+
+  function params() {
+    const p = new URLSearchParams();
+    for (const [id, cle] of [["f-debut", "debut"], ["f-fin", "fin"], ["f-etat", "etat"], ["f-capteur", "capteur"]]) {
+      const v = document.getElementById(id).value.trim(); if (v) p.set(cle, v);
+    }
+    return p.toString();
+  }
+  function resetFiltres() { for (const id of ["f-debut", "f-fin", "f-etat", "f-capteur"]) document.getElementById(id).value = ""; charger(); }
+  function badge(i) { const c = !i.ouvert ? "b-clos" : (i.statut == 1 ? "b-nouveau" : "b-persistant");
+    return `<span class="b-pill ${c}">${i.libelle_statut}</span>`; }
+
+  async function charger() {
+    const p = params();
+    document.getElementById("btn-export").href = "/api/incidents/export/?" + p;
+    const d = await api("/api/incidents/?" + p);
+    document.getElementById("k-total").textContent = d.total;
+    document.getElementById("k-ouv").textContent = d.ouverts;
+    document.getElementById("k-clos").textContent = d.clotures;
+    const durs = d.incidents.map(i => i.duree_minutes);
+    document.getElementById("k-moy").textContent = durs.length ? fmtDuree(Math.round(durs.reduce((a, b) => a + b) / durs.length)) : "--";
+    document.getElementById("tbody").innerHTML = d.incidents.map(i => `
+      <tr class="lien" onclick="location.href='/incidents/${i.id}/'">
+        <td>${i.id}</td><td>${esc(i.capteur_id)}</td><td>${badge(i)}${i.depasse_max ? ' 🔥' : ''}</td>
+        <td>${fmtComplet(i.date_debut)}</td><td>${i.date_fin ? fmtComplet(i.date_fin) : "En cours"}</td>
+        <td>${fmtDuree(i.duree_minutes)}</td><td class="hors">${i.temp_max} °C</td><td>${i.temp_min} °C</td><td>Sup ${i.niveau}</td></tr>`).join("")
+      || `<tr><td colspan="9" style="text-align:center;color:#94a3b8;padding:30px">Aucun incident</td></tr>`;
+  }
+
+  function moisPrec(n) { moisCourant.setMonth(moisCourant.getMonth() + n); calendrier(); }
+  async function calendrier() {
+    const y = moisCourant.getFullYear(), m = moisCourant.getMonth() + 1, cle = `${y}-${String(m).padStart(2, "0")}`;
+    document.getElementById("titre-mois").textContent = moisCourant.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+    const d = await api("/api/incidents/calendrier/?mois=" + cle);
+    const premier = (new Date(y, m - 1, 1).getDay() + 6) % 7, nbJours = new Date(y, m, 0).getDate();
+    let h = ["L", "M", "M", "J", "V", "S", "D"].map(x => `<div class="e">${x}</div>`).join("") + `<div class="j vide"></div>`.repeat(premier);
+    for (let j = 1; j <= nbJours; j++) {
+      const k = `${cle}-${String(j).padStart(2, "0")}`, x = d.jours[k];
+      h += `<div class="j" onclick="choisirJour('${k}', this)">${j}${x ? `<br><span class="n ${x.ouverts ? "ouv" : ""}">${x.total}</span>` : ""}</div>`;
+    }
+    document.getElementById("cal").innerHTML = h;
+  }
+  function choisirJour(k, el) {
+    document.querySelectorAll(".cal .j").forEach(e => e.classList.remove("sel")); el.classList.add("sel");
+    document.getElementById("f-debut").value = k + "T00:00"; document.getElementById("f-fin").value = k + "T23:59"; charger();
+  }
+  charger(); calendrier(); setInterval(() => { charger(); calendrier(); }, 15000);
+  connexion(true, "En direct");
+</script>
+{% endblock %}
